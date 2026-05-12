@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DataHub SQL 列级血缘解析 · 架构可视化</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --border:#30363d;
+    --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --green:#3fb950;
+    --yellow:#d29922; --red:#f85149; --purple:#bc8cff; --pink:#f778ba;
+    --mono:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;line-height:1.65;padding:40px 20px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1{font-size:32px;margin-bottom:6px;background:linear-gradient(90deg,#58a6ff,#bc8cff);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+  .sub{color:var(--muted);font-size:15px;margin-bottom:8px}
+  .path{font-family:var(--mono);font-size:13px;color:var(--accent);margin-bottom:32px}
+  h2{font-size:22px;margin:48px 0 16px;padding-bottom:8px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  h2 .num{background:var(--accent);color:#0d1117;width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;flex-shrink:0}
+  h3{font-size:17px;margin:24px 0 10px;color:var(--purple)}
+  p{margin-bottom:12px}
+  code{font-family:var(--mono);font-size:13px;background:var(--panel2);padding:2px 6px;border-radius:4px;color:var(--pink)}
+  .lead{font-size:16px;color:var(--muted);max-width:820px;margin-bottom:24px}
+
+  /* pipeline */
+  .pipe{display:flex;flex-direction:column;gap:0;margin:24px 0}
+  .step{display:flex;align-items:stretch;gap:0}
+  .step .badge{flex-shrink:0;width:54px;display:flex;flex-direction:column;align-items:center}
+  .step .circ{width:38px;height:38px;border-radius:50%;background:var(--panel);border:2px solid var(--accent);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;z-index:2}
+  .step .line{flex:1;width:2px;background:var(--border)}
+  .step:last-child .line{display:none}
+  .step .body{flex:1;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin:0 0 14px 14px}
+  .step .body .fn{font-family:var(--mono);font-size:13px;color:var(--green);font-weight:600}
+  .step .body .loc{font-family:var(--mono);font-size:11px;color:var(--muted);float:right}
+  .step .body .desc{font-size:14px;margin-top:6px;color:var(--text)}
+  .step .body .out{font-size:13px;margin-top:8px;color:var(--muted)}
+  .step .body .out b{color:var(--yellow)}
+  .step.key .circ{border-color:var(--pink);color:var(--pink);box-shadow:0 0 0 4px rgba(247,120,186,.15)}
+  .step.key .body{border-color:var(--pink)}
+  .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;margin-left:8px;vertical-align:middle}
+  .tag.crit{background:rgba(247,120,186,.15);color:var(--pink);border:1px solid var(--pink)}
+
+  /* two columns */
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:20px 0}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px}
+  .card h3{margin-top:0}
+  .card .file{font-family:var(--mono);font-size:12px;color:var(--accent);margin-bottom:14px;display:block}
+  .card ul{list-style:none}
+  .card li{padding:8px 0;border-bottom:1px dashed var(--border);font-size:14px}
+  .card li:last-child{border-bottom:none}
+  .card li b{color:var(--yellow)}
+
+  /* code block */
+  pre{background:#0a0e14;border:1px solid var(--border);border-radius:10px;padding:16px;overflow-x:auto;margin:14px 0;font-family:var(--mono);font-size:13px;line-height:1.55}
+  pre .kw{color:#ff7b72}.pre .fn{color:#d2a8ff}
+  pre .cm{color:#8b949e;font-style:italic}
+  pre .st{color:#a5d6ff}
+  pre .nm{color:#7ee787}
+
+  /* example flow */
+  .ex{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:20px;margin:20px 0}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{color:var(--accent);font-weight:600;background:var(--panel2)}
+  td:first-child{font-family:var(--mono);color:var(--muted);white-space:nowrap}
+  tr:hover td{background:rgba(88,166,255,.04)}
+
+  /* lineage graph svg-ish */
+  .graph{background:#0a0e14;border:1px solid var(--border);border-radius:12px;padding:24px;margin:20px 0;overflow-x:auto}
+  .gnode{display:inline-flex;flex-direction:column;gap:8px;align-items:center}
+  .colbox{font-family:var(--mono);font-size:12px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);background:var(--panel)}
+  .colbox.src{border-color:var(--green);color:var(--green)}
+  .colbox.dst{border-color:var(--purple);color:var(--purple)}
+  .colbox.tbl{font-size:11px;color:var(--muted);border-style:dashed}
+
+  /* degradation */
+  .deg td:last-child{color:var(--yellow)}
+  .deg td:first-child{color:var(--text);font-family:inherit}
+  .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;font-family:var(--mono)}
+  .pill.g{background:rgba(63,185,80,.15);color:var(--green)}
+  .pill.y{background:rgba(210,153,34,.15);color:var(--yellow)}
+  .pill.r{background:rgba(248,81,73,.15);color:var(--red)}
+
+  .note{background:var(--panel2);border-left:3px solid var(--accent);padding:12px 16px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14px;color:var(--muted)}
+  .note b{color:var(--text)}
+  .footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--border);color:var(--muted);font-size:13px;text-align:center}
+  @media(max-width:760px){.cols{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>DataHub SQL 列级血缘解析</h1>
+  <div class="sub">把一条原始 SQL → 拆成「下游列 ← 上游列」的依赖图,是整个 DataHub 里最难的技术点</div>
+  <div class="path">metadata-ingestion/src/datahub/sql_parsing/{ sqlglot_lineage.py · schema_resolver.py · sql_parsing_aggregator.py }</div>
+
+  <p class="lead">
+    难在它综合了 <b style="color:#58a6ff">编译原理</b>(多方言 SQL AST + 作用域分析)、
+    <b style="color:#3fb950">类型推断</b>(列类型 / SELECT * 展开)、
+    <b style="color:#bc8cff">图论</b>(血缘树遍历 + 临时表链路压平)、
+    <b style="color:#f778ba">分布式聚合</b>(几亿条历史查询的指纹去重 + 落盘)。
+    下面是单条 SQL 的列依赖推导管线。
+  </p>
+
+  <!-- ============ PIPELINE ============ -->
+  <h2><span class="num">A</span> 列依赖推导管线 · 11 步</h2>
+
+  <div class="pipe">
+
+    <div class="step">
+      <div class="badge"><div class="circ">1</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">parse_statement(sql, dialect)</span><span class="loc">sqlglot_lineage.py:1932</span>
+        <div class="desc">用 SQLGlot 按方言把 SQL 解析成 AST。失败 → 整条查询丢弃(<code>UnsupportedStatementTypeError</code>)。DataHub 还维护 <code>_sqlglot_patch.py</code> 修 SQLGlot 在生产 SQL 上的解析 bug。</div>
+        <div class="out">产物 → <b>sqlglot AST</b></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">2</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">qualify(qualify_columns=False)</span><span class="loc">sqlglot_lineage.py:1955</span>
+        <div class="desc">第一轮 qualify:<b>只补表名</b>,不碰列。用 <code>default_db</code> / <code>default_schema</code> 把 <code>orders</code> 补成 <code>db.schema.orders</code>。为什么先不补列?—— 补列需要 schema,而 schema 得先知道是哪张表才能查。</div>
+        <div class="out">产物 → <b>表名全限定的 AST</b></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">3</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">_table_level_lineage(statement)</span><span class="loc">sqlglot_lineage.py:683</span>
+        <div class="desc">扫一遍 AST,分出 <code>tables</code>(读)和 <code>modified</code>(写)。表级血缘先出来 —— 即便后面列血缘失败,这个一定保留。</div>
+        <div class="out">产物 → <b>(tables, modified)</b></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">4</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">schema_resolver.resolve_table()</span><span class="loc">schema_resolver.py:144</span>
+        <div class="desc">对每张表拿 <code>SchemaInfo</code>(列名→类型)。尝试 3 种 URN 写法(原样 / 全小写 / 混合)兜历史大小写不一致;BigQuery 还要把日期分片表 <code>events_20240101</code> 归一到 <code>events_*</code>。结果(含「未找到」负缓存)写进 SQLite 落盘缓存。</div>
+        <div class="out">产物 → <b>{TableName: SchemaInfo}</b> + 置信度基数</div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">5</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">_try_extract_select(statement)</span><span class="loc">sqlglot_lineage.py:1670</span>
+        <div class="desc">把 <code>INSERT … SELECT</code> / <code>CREATE TABLE AS</code> / <code>MERGE</code> / <code>UPDATE</code> 等剥成里面的 SELECT —— 列血缘只在 SELECT 上算。CREATE DDL(纯建表)走单独分支 <code>_create_table_ddl_cll</code>。</div>
+        <div class="out">产物 → <b>内部 SELECT 语句</b></div>
+      </div>
+    </div>
+
+    <div class="step key">
+      <div class="badge"><div class="circ">6</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">_prepare_query_columns()</span><span class="loc">sqlglot_lineage.py:843</span> <span class="tag crit">列血缘成败关键</span>
+        <div class="desc">
+          三件事:<br>
+          ① <b>列名大小写归一化</b> —— Snowflake/Oracle 转大写、Postgres/MySQL 转小写,同时建反查表 <code>{normalized → 原始列名}</code> 用于最后还原。还会强行去掉列上的引号(兼容性 &gt; 准确率)。<br>
+          ② <b>optimizer.optimize(qualify_columns=True)</b> —— 用上一步的 schema 把裸列名 <code>user_id</code> 绑到 <code>db.schema.t.user_id</code>;并把 <code>SELECT *</code> 按 schema 展开成实际列(schema 缺失就展不开 → 退化成表血缘)。用的是 DataHub 精挑的 <code>_OPTIMIZE_RULES</code> 白名单,默认全套规则会过度改写 SQL 把血缘弄丢。<br>
+          ③ <b>annotate_types()</b> —— 推断输出列类型;失败不致命,列血缘照做只是没类型。
+        </div>
+        <div class="out">产物 → <b>列全限定 + 类型标注的 AST</b> + <code>_ColumnResolver</code></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">7</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">sqlglot.optimizer.build_scope()</span><span class="loc">sqlglot_lineage.py:1190</span>
+        <div class="desc">构造作用域树。<code>WITH cte1 AS (...), cte2 AS (... FROM cte1) SELECT FROM cte2</code> → root → cte2 scope → cte1 scope → 真实表 t1。后面遍历血缘树就是顺着这棵 scope 树往叶子(真实表)走。</div>
+        <div class="out">产物 → <b>root_scope(嵌套作用域树)</b></div>
+      </div>
+    </div>
+
+    <div class="step key">
+      <div class="badge"><div class="circ">8</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">_select_statement_cll()</span><span class="loc">sqlglot_lineage.py:1014</span> <span class="tag crit">核心循环</span>
+        <div class="desc">
+          对 SELECT 的<b>每个输出列</b>:<br>
+          (a) <code>sqlglot.lineage.lineage(col)</code> —— 沿 scope 树构造一棵血缘树:根=输出列,边=表达式依赖(<code>a+b AS c</code> → c 依赖 a、b),叶子=原始表上的列。<br>
+          (b) <code>_get_direct_raw_col_upstreams()</code>(line 1229)—— 遍历树,<b>只收叶子且是真实 Table 的节点</b>;<code>*</code> 没展开成功就跳过;Lateral Join 的列会变成 <code>Placeholder</code>,把字符串再 parse 一次当 Column 兜底。<br>
+          (c) <code>schema_aware_fuzzy_column_resolve()</code> —— 把 SQLGlot 的归一化列名查反查表还原成 GMS 真实写法;查不到就退回归一化名(不报错)。<br>
+          (d) <code>_get_column_transformation()</code> —— 把 <code>DATE_TRUNC('day', created_at)</code> 这种表达式文本留下,UI 上可显示「这列怎么算出来的」。
+        </div>
+        <div class="out">产物 → <b>List[ _ColumnLineageInfo {downstream, upstreams[], logic} ]</b></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">9</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">_list_joins(root_scope)</span><span class="loc">sqlglot_lineage.py:1420</span>
+        <div class="desc">顺带提取 JOIN 表 / JOIN key / JOIN 类型,作为附加信息。非致命,可用 <code>SKIP_JOINS</code> 环境变量关掉。</div>
+        <div class="out">产物 → <b>List[JoinInfo]</b>(可选)</div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">10</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">_translate_internal_column_lineage()</span><span class="loc">sqlglot_lineage.py:1789</span>
+        <div class="desc">把内部 <code>_TableName</code> 全部换成 DataHub URN(<code>urn:li:dataset:(urn:li:dataPlatform:…,db.schema.t,PROD)</code>)。PIVOT 等 SQLGlot 追不动 scope 链的场景会抛 <code>KeyError</code> → catch 住,列血缘丢弃但表血缘保留。</div>
+        <div class="out">产物 → <b>URN 形式的列血缘</b></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="badge"><div class="circ">11</div><div class="line"></div></div>
+      <div class="body">
+        <span class="fn">SqlParsingResult(...)</span><span class="loc">sqlglot_lineage.py:2093</span>
+        <div class="desc">打包:<code>in_tables</code> / <code>out_tables</code> / <code>column_lineage</code> / <code>joins</code> / <code>query_type</code> / <code>query_fingerprint</code> / <code>debug_info(含 confidence)</code>。交给 <code>SqlParsingAggregator</code> 做跨查询聚合。</div>
+        <div class="out">产物 → <b>SqlParsingResult</b> → 上层聚合 → MCP</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="note"><b>置信度:</b> 全部表都拿到 schema → <code>0.9</code>(不给 1.0,SQL 解析本身有不确定性);缺 schema → <code>0.2 + 0.3 × 命中比例</code>,线性衰减到 0.2~0.5。这个分数进 MCP,GMS 按它决定 merge / 覆盖。<span style="font-family:var(--mono);font-size:12px">(sqlglot_lineage.py:1999)</span></div>
+
+  <!-- ============ TWO KEY FILES ============ -->
+  <h2><span class="num">B</span> 两个支撑文件</h2>
+  <div class="cols">
+    <div class="card">
+      <h3>schema_resolver.py — 「空间维度」</h3>
+      <span class="file">~350 行 · 把 SQL 里的表名对齐到 DataHub URN 宇宙</span>
+      <ul>
+        <li><b>3 种 URN 写法兜底</b> — 原样 / 全小写 / 混合(table 小写但 platform_instance 不小写)。历史债,见 PR #8928。</li>
+        <li><b>平台相关偏好</b> — Snowflake/BigQuery 大小写敏感保原样;MySQL/Postgres 偏好小写。miss 时用偏好 URN 占位。</li>
+        <li><b>BigQuery 分片归一</b> — <code>events_20240101</code> → <code>events_*</code>,失败 <code>suppress(IndexError)</code> 回退。</li>
+        <li><b>FileBackedDict 缓存</b> — SQLite 落盘,几十万张表不 OOM;存 <code>None</code> 当「负缓存」避免重复打 GMS;<code>is_missing</code> 物化成列可直接 SQL COUNT。</li>
+        <li><b>临时表叠加层</b> — <code>_SchemaResolverWithExtras</code> 装饰器模式,会话级临时 schema 不污染长期缓存。</li>
+        <li><b>列名模糊匹配</b> — <code>match_columns_to_schema</code> 做 case-insensitive map,匹配上用 GMS 规范写法,否则保留 SQL 原样。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>sql_parsing_aggregator.py — 「时间维度」</h3>
+      <span class="file">~1900 行 · 几亿条历史查询 → 4 类 MCP</span>
+      <ul>
+        <li><b>4 张 FileBackedDict(全落盘)</b><br><code>_query_map</code> 指纹→QueryMetadata · <code>_lineage_map</code> 下游表→查询指纹集 · <code>_view_definitions</code> 视图URN→视图SQL · <code>_temp_lineage_map</code> 会话→临时表→指纹</li>
+        <li><b>按指纹去重</b> — key 是查询 fingerprint(语义指纹,非字面),<code>WHERE id=1</code> 和 <code>WHERE id=2</code> 自动合并,10 万次调用只存 1 份。</li>
+        <li><b>增量合并</b> — <code>_add_to_query_map</code> 用 <code>for_mutation()</code> 就地改 SQLite 记录,合并时间戳 / actor / upstreams / column_usage。</li>
+        <li><b>临时表链路压平</b> — 摄取阶段只记 session→临时表→指纹,<code>gen_metadata()</code> 时递归展开 <code>real_a → foo(temp) → real_b</code> ⇒ <code>real_a → real_b</code>,中间临时表消失。</li>
+        <li><b>视图延迟解析</b> — 收齐所有 view 定义后才一起解析,处理视图依赖视图。</li>
+        <li><b>两个硬上限</b> — <code>MAX_UPSTREAM_TABLES_COUNT=300</code> / <code>MAX_FINEGRAINEDLINEAGE_COUNT=2000</code>,GMS 单 Aspect 大小有限,超了截断否则被 <code>AspectSizeExceededException</code> 拒。</li>
+        <li><b>协作式超时</b> — <code>CooperativeTimeout</code> 包住 sqlglot 解析,超时降级表级血缘,不拖垮 pipeline。</li>
+      </ul>
+    </div>
+  </div>
+  <div class="note"><b>一句话:</b> <code>SchemaResolver</code> 管「同一时刻把 SQL 的表名对齐到 URN」;<code>SqlParsingAggregator</code> 管「跨几亿条历史查询做指纹去重、临时表推导、视图解析,最后一次性产 MCP」。</div>
+
+  <!-- ============ EXAMPLE ============ -->
+  <h2><span class="num">C</span> 跟一个例子走完整流程</h2>
+  <div class="ex">
+<pre><span class="kw">INSERT INTO</span> analytics.daily_revenue (dt, total)
+<span class="kw">SELECT</span>
+    <span class="nm">DATE_TRUNC</span>(<span class="st">'day'</span>, o.created_at) <span class="kw">AS</span> dt,
+    <span class="nm">SUM</span>(o.amount * i.rate)       <span class="kw">AS</span> total
+<span class="kw">FROM</span> sales.orders o
+<span class="kw">JOIN</span> fx.rates i <span class="kw">ON</span> i.currency = o.currency
+<span class="kw">WHERE</span> o.status = <span class="st">'paid'</span>
+<span class="kw">GROUP BY</span> 1;</pre>
+
+    <table>
+      <tr><th>步骤</th><th>产物</th></tr>
+      <tr><td>① parse</td><td><code>Insert(…, Select(…))</code> AST</td></tr>
+      <tr><td>② qualify 表名</td><td><code>sales.orders</code> → <code>&lt;db&gt;.sales.orders</code>;<code>fx.rates</code> 同理</td></tr>
+      <tr><td>③ table-level</td><td>tables = {sales.orders, fx.rates};&nbsp; modified = {analytics.daily_revenue}</td></tr>
+      <tr><td>④ resolve schema</td><td>orders: {id, created_at, amount, currency, status} · rates: {currency, rate} · daily_revenue: {dt, total}</td></tr>
+      <tr><td>⑤ extract select</td><td>剥掉 INSERT,得到内部 SELECT</td></tr>
+      <tr><td>⑥ qualify 列</td><td><code>o.created_at</code> → <code>&lt;db&gt;.sales.orders.created_at</code> 等;无 <code>*</code> 需展开</td></tr>
+      <tr><td>⑧ lineage(dt)</td><td>树:<code>dt ← DATE_TRUNC('day', o.created_at) ← orders.created_at</code></td></tr>
+      <tr><td>⑧ lineage(total)</td><td>树:<code>total ← SUM(o.amount * i.rate) ← {orders.amount, rates.rate}</code></td></tr>
+      <tr><td>⑧ transformation</td><td><code>dt.logic = "DATE_TRUNC('day', o.created_at)"</code> · <code>total.logic = "SUM(o.amount * i.rate)"</code></td></tr>
+      <tr><td>⑩ → URN</td><td>TableName → <code>urn:li:dataset:(urn:li:dataPlatform:…,&lt;db&gt;.sales.orders,PROD)</code></td></tr>
+      <tr><td>⑪ 输出</td><td>column_lineage = [ {dt ← created_at}, {total ← amount}, {total ← rate} ]</td></tr>
+    </table>
+
+    <div class="graph">
+      <div style="display:flex;align-items:center;gap:40px;flex-wrap:wrap">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <span class="colbox tbl">sales.orders</span>
+          <span class="colbox src">created_at</span>
+          <span class="colbox src">amount</span>
+          <span class="colbox tbl" style="margin-top:10px">fx.rates</span>
+          <span class="colbox src">rate</span>
+        </div>
+        <div style="color:var(--muted);font-family:var(--mono);font-size:22px">→</div>
+        <div style="display:flex;flex-direction:column;gap:6px;font-family:var(--mono);font-size:12px;color:var(--yellow)">
+          <span>DATE_TRUNC('day', …)</span>
+          <span>SUM(amount * rate)</span>
+        </div>
+        <div style="color:var(--muted);font-family:var(--mono);font-size:22px">→</div>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <span class="colbox tbl">analytics.daily_revenue</span>
+          <span class="colbox dst">dt</span>
+          <span class="colbox dst">total</span>
+        </div>
+      </div>
+      <p style="color:var(--muted);font-size:12.5px;margin-top:16px;margin-bottom:0">
+        注意 <code>WHERE o.status='paid'</code> 用到了 <code>status</code> 列,但它不是 SELECT 输出 → <b style="color:var(--yellow)">不进列血缘</b>。代码留了 TODO 想做这种「auxiliary / non-SELECT lineage」,尚未实现。
+      </p>
+    </div>
+  </div>
+
+  <!-- ============ DEGRADATION ============ -->
+  <h2><span class="num">D</span> 降级哲学 — 为什么它扛得住几亿条奇葩 SQL</h2>
+  <p class="lead">通读全文,最一致的设计原则是:<b>每一步都 catch 异常,能退一步就退一步,永远不让一条查询崩掉整个 pipeline</b>。</p>
+  <table class="deg">
+    <tr><th>哪一步失败</th><th>降级为</th><th>影响面</th></tr>
+    <tr><td>SQLGlot 解析失败</td><td><code>UnsupportedStatementTypeError</code></td><td><span class="pill r">整条查询丢弃</span></td></tr>
+    <tr><td>表名 qualify 失败</td><td>原样使用(<code>allow_partial_qualification</code>)</td><td><span class="pill y">表名可能不全</span></td></tr>
+    <tr><td>schema 未查到</td><td><code>SELECT *</code> 展不开 → 仅表级血缘</td><td><span class="pill y">无列血缘</span></td></tr>
+    <tr><td>optimize 失败</td><td><code>SqlUnderstandingError</code></td><td><span class="pill y">丢列血缘 / 留表血缘</span></td></tr>
+    <tr><td>单列 lineage() 失败</td><td>跳过这一列,其它列继续</td><td><span class="pill g">该列无血缘</span></td></tr>
+    <tr><td>annotate_types 失败</td><td>列血缘照做</td><td><span class="pill g">仅缺类型</span></td></tr>
+    <tr><td>解析超时</td><td><code>CooperativeTimeoutError</code></td><td><span class="pill y">丢列血缘 / 留表血缘</span></td></tr>
+    <tr><td>URN 转换 KeyError(如 PIVOT)</td><td>catch → <code>debug_info.column_error</code></td><td><span class="pill y">丢列血缘 / 留表血缘</span></td></tr>
+    <tr><td>上游表数 / 列血缘边超上限</td><td>截断到 300 / 2000</td><td><span class="pill y">部分血缘</span></td></tr>
+  </table>
+
+  <h2><span class="num">E</span> 为什么这是「最难」的一块</h2>
+  <div class="cols">
+    <div class="card">
+      <h3 style="color:#58a6ff">编译原理</h3>
+      <ul>
+        <li>20+ SQL 方言,各有怪癖(Snowflake LATERAL FLATTEN、BigQuery STRUCT、Redshift late-binding view、Databricks MERGE)</li>
+        <li>CTE / 递归 CTE / 窗口函数 / UNION / 多层子查询都要正确下推列依赖</li>
+        <li>两次 qualify + 自定义 optimizer 规则白名单</li>
+        <li>给 SQLGlot 打补丁(<code>_sqlglot_patch.py</code>)修生产 SQL 上的解析 bug</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="color:#3fb950">类型 / 命名推断</h3>
+      <ul>
+        <li>表名可能不带 db/schema → 靠 default 推断 + 3 种大小写兜底</li>
+        <li>大小写敏感性因平台而异(Snowflake 大写、Postgres 小写、带引号又不同)</li>
+        <li><code>SELECT *</code> 展开需要上游 schema,而上游可能又是视图 → 递归</li>
+        <li>UDF 列 / 派生列 / schema 缺失列都要 graceful degrade,不能整条报错</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="color:#bc8cff">图论</h3>
+      <ul>
+        <li>每个输出列一棵血缘树,遍历到叶子(真实表)</li>
+        <li>临时表链路 <code>a → temp → b</code> 要递归压平成 <code>a → b</code></li>
+        <li>视图依赖视图,要拓扑式延迟解析</li>
+        <li>JOIN 图谱单独提取</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="color:#f778ba">分布式聚合</h3>
+      <ul>
+        <li>几十万~上亿条历史查询,全部 SQLite 落盘避免 OOM</li>
+        <li>语义指纹去重(参数化查询归一)</li>
+        <li>流式按下游表聚合血缘 + Usage + Operation + Query 四类实体</li>
+        <li>正确性靠 <code>tests/unit/sql_parsing/</code> 里成百上千条「历史踩坑 SQL」回归</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer">
+    DataHub · schema-first, event-driven metadata platform &nbsp;|&nbsp; 本页基于源码逐行整理:
+    <code>metadata-ingestion/src/datahub/sql_parsing/{sqlglot_lineage.py, schema_resolver.py, sql_parsing_aggregator.py}</code>
+  </div>
+
+</div>
+</body>
+</html>
